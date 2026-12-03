@@ -133,7 +133,7 @@ defmodule Untangle do
 
   @doc "Like `dump`, but for logging at warn level"
   defmacro warn(thing, label \\ nil, opts \\ []) do
-    location = format_label(__CALLER__)
+    # location = format_label(__CALLER__)
 
     quote do
       if Untangle.log_enabled?(:warning) do
@@ -238,7 +238,7 @@ defmodule Untangle do
     {:error, "with label"}
   """
   defmacro error(thing, label \\ nil, opts \\ []) do
-    location = format_label(__CALLER__)
+    # location = format_label(__CALLER__)
 
     quote do
       if Untangle.log_enabled?(:error) do

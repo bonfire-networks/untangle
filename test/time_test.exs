@@ -58,6 +58,9 @@ defmodule Untangle.TimeTest do
     end
   end
 
+  defp restore_time_env({:ok, value}), do: Application.put_env(:untangle, :time, value)
+  defp restore_time_env(:error), do: Application.delete_env(:untangle, :time)
+
   describe "time decorator" do
     setup do
       # Store original log level
@@ -67,17 +70,32 @@ defmodule Untangle.TimeTest do
 
       # Store original threshold setting
       original_threshold = Application.get_env(:untangle, :time_slow_min, 10_000)
+      original_time = Application.fetch_env(:untangle, :time)
 
       on_exit(fn ->
         # Restore original settings after tests
         Logger.configure(level: original_level)
         Application.put_env(:untangle, :time_slow_min, original_threshold)
+        restore_time_env(original_time)
       end)
 
       # Use a lower threshold for testing
       Application.put_env(:untangle, :time_slow_min, 20)
+      Application.put_env(:untangle, :time, true)
 
       :ok
+    end
+
+    test "logs nothing but still returns the result when timing is not enabled" do
+      Application.delete_env(:untangle, :time)
+      refute Untangle.Time.enabled?()
+
+      log =
+        capture_log(fn ->
+          assert :slow_result = TestModule.slow_function()
+        end)
+
+      refute log =~ "ms to run"
     end
 
     test "doesn't log execution time of fast functions" do
@@ -104,14 +122,17 @@ defmodule Untangle.TimeTest do
       original_level = Logger.level()
       Logger.configure(level: :debug)
       original_threshold = Application.get_env(:untangle, :time_slow_min, 10_000)
+      original_time = Application.fetch_env(:untangle, :time)
 
       on_exit(fn ->
         Logger.configure(level: original_level)
         Application.put_env(:untangle, :time_slow_min, original_threshold)
+        restore_time_env(original_time)
       end)
 
       # Use a lower threshold for testing
       Application.put_env(:untangle, :time_slow_min, 5)
+      Application.put_env(:untangle, :time, true)
 
       :ok
     end
@@ -161,14 +182,17 @@ defmodule Untangle.TimeTest do
       original_level = Logger.level()
       Logger.configure(level: :debug)
       original_threshold = Application.get_env(:untangle, :time_slow_min, 10_000)
+      original_time = Application.fetch_env(:untangle, :time)
 
       on_exit(fn ->
         Logger.configure(level: original_level)
         Application.put_env(:untangle, :time_slow_min, original_threshold)
+        restore_time_env(original_time)
       end)
 
       # Use a lower threshold for testing
       Application.put_env(:untangle, :time_slow_min, 5)
+      Application.put_env(:untangle, :time, true)
 
       :ok
     end

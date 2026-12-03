@@ -6,6 +6,8 @@ defmodule Untangle.Time do
   - `time()`: Basic measurement of single function calls
   - `time_process()`: Tracks count and total time across multiple calls
   - `time_tree()`: Captures timing across process trees
+
+  Timing is opt-in: set the `UNTANGLE_TIME` env var to `true`, `yes` or `1` (the host app maps it to `config :untangle, time: true`), otherwise the decorated functions run without any timing. Even when enabled, calls are only logged if the logger level is `:debug` and the call takes longer than `:time_slow_min` (default: 10,000 microseconds).
   """
 
   use Decorator.Define,
@@ -60,7 +62,7 @@ defmodule Untangle.Time do
     else
       # In debug mode or can't determine at compile time, include runtime check
       quote do
-        if Untangle.log_enabled?(:debug) do
+        if Untangle.log_enabled?(:debug) and Untangle.Time.enabled?() do
           start = :erlang.monotonic_time()
           result = unquote(fn_body)
           finish = :erlang.monotonic_time()
@@ -116,7 +118,7 @@ defmodule Untangle.Time do
       function_key = "#{context.module}.#{context.name}/#{context.arity}"
 
       quote do
-        if Untangle.log_enabled?(:debug) do
+        if Untangle.log_enabled?(:debug) and Untangle.Time.enabled?() do
           # Get current stats or initialize
           # `default:` as an option, not a bare second argument: ProcessTree.get/2 takes opts, and
           # passing the value positionally raises in validate_default_options!. `cache: false`
@@ -204,7 +206,7 @@ defmodule Untangle.Time do
         function_key = "#{context.module}.#{context.name}/#{context.arity}"
 
         quote do
-          if Untangle.log_enabled?(:debug) do
+          if Untangle.log_enabled?(:debug) and Untangle.Time.enabled?() do
             # Get accumulated time from parent processes, if any
             parent_data =
               ProcessTree.get({:untangle_time_tree, unquote(Macro.escape(function_key))},
@@ -254,4 +256,9 @@ defmodule Untangle.Time do
   end
 
   def disabled?, do: @disable?
+
+  @doc """
+  Whether timing is opted in, i.e. `config :untangle, time: true` (the host app sets it from the `UNTANGLE_TIME` env var). Defaults to `false`.
+  """
+  def enabled?, do: Application.get_env(:untangle, :time, false) == true
 end
