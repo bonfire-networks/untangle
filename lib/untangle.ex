@@ -51,10 +51,15 @@ defmodule Untangle do
     end
   end
 
-  @doc "Like `dump`, but for logging at debug level"
+  # A literal zero-arity `fn -> body end` is only called when the level is enabled: the log gets `body`'s value, and the disabled branch returns the fn untouched. Any other expression keeps the plain expansion.
+  defp lazy_body({:fn, _, [{:->, _, [[], body]}]}), do: body
+  defp lazy_body(thing), do: thing
+
+  @doc "Like `dump`, but for logging at debug level. A literal `fn -> ... end` as first argument is only called when the level is enabled, so the work it does is skipped otherwise; it returns the value only when logging (else the fn itself), so use it as a statement, not mid-pipe."
   defmacro debug(thing, label \\ nil, opts \\ []) do
-    # stacktrace = Untangle.get_current_stacktrace() 
+    # stacktrace = Untangle.get_current_stacktrace()
     location = format_label(__CALLER__)
+    logged = lazy_body(thing)
 
     quote do
       if Untangle.log_enabled?(:debug) do
@@ -62,12 +67,12 @@ defmodule Untangle do
 
         opts = unquote(opts)
         limit = Untangle.log_truncate_limit()
-        # stacktrace = unquote(opts[:stacktrace] || Untangle.get_current_stacktrace()) 
+        # stacktrace = unquote(opts[:stacktrace] || Untangle.get_current_stacktrace())
 
         {formatted, result} =
           Untangle.__prepare_dbg__(
             unquote(label),
-            unquote(thing),
+            unquote(logged),
             Keyword.merge(
               [
                 location:
@@ -91,10 +96,11 @@ defmodule Untangle do
     end
   end
 
-  @doc "Like `dump`, but for logging at info level"
+  @doc "Like `dump`, but for logging at info level. A literal `fn -> ... end` as first argument is only called when the level is enabled, so the work it does is skipped otherwise; it returns the value only when logging (else the fn itself), so use it as a statement, not mid-pipe."
   defmacro info(thing, label \\ nil, opts \\ []) do
-    # stacktrace = Untangle.get_current_stacktrace() 
+    # stacktrace = Untangle.get_current_stacktrace()
     location = format_label(__CALLER__)
+    logged = lazy_body(thing)
 
     quote do
       if Untangle.log_enabled?(:info) do
@@ -102,12 +108,12 @@ defmodule Untangle do
 
         opts = unquote(opts)
         limit = Untangle.log_truncate_limit()
-        # stacktrace = unquote(opts[:stacktrace] || Untangle.get_current_stacktrace()) 
+        # stacktrace = unquote(opts[:stacktrace] || Untangle.get_current_stacktrace())
 
         {formatted, result} =
           Untangle.__prepare_dbg__(
             unquote(label),
-            unquote(thing),
+            unquote(logged),
             Keyword.merge(
               [
                 location:
@@ -131,9 +137,10 @@ defmodule Untangle do
     end
   end
 
-  @doc "Like `dump`, but for logging at warn level"
+  @doc "Like `dump`, but for logging at warn level. A literal `fn -> ... end` as first argument is only called when the level is enabled, so the work it does is skipped otherwise; it returns the value only when logging (else the fn itself), so use it as a statement, not mid-pipe."
   defmacro warn(thing, label \\ nil, opts \\ []) do
     # location = format_label(__CALLER__)
+    logged = lazy_body(thing)
 
     quote do
       if Untangle.log_enabled?(:warning) do
@@ -145,7 +152,7 @@ defmodule Untangle do
         {formatted, result} =
           Untangle.__prepare_dbg__(
             unquote(label),
-            unquote(thing),
+            unquote(logged),
             Keyword.merge(
               [
                 # location:
@@ -177,8 +184,10 @@ defmodule Untangle do
     end
   end
 
-  @doc "Like `warn`, but for logging at notice level, e.g. for warnings meant for developers which a production log level should filter out"
+  @doc "Like `warn`, but for logging at notice level, e.g. for warnings meant for developers which a production log level should filter out. A literal `fn -> ... end` as first argument is only called when the level is enabled, so the work it does is skipped otherwise; it returns the value only when logging (else the fn itself), so use it as a statement, not mid-pipe."
   defmacro notice(thing, label \\ nil, opts \\ []) do
+    logged = lazy_body(thing)
+
     quote do
       if Untangle.log_enabled?(:notice) do
         require Logger
@@ -189,7 +198,7 @@ defmodule Untangle do
         {formatted, result} =
           Untangle.__prepare_dbg__(
             unquote(label),
-            unquote(thing),
+            unquote(logged),
             Keyword.merge(
               [
                 stacktrace:
@@ -240,45 +249,55 @@ defmodule Untangle do
   defmacro error(thing, label \\ nil, opts \\ []) do
     # location = format_label(__CALLER__)
 
+    # the logic lives in a function, so the caller's compiler doesn't see (and warn about) the types of the inlined branches.
+    # The stacktrace is taken here rather than in the function, because a call in tail position drops the caller's own frame from the stack
     quote do
-      if Untangle.log_enabled?(:error) do
-        require Logger
+      Untangle.__error__(
+        unquote(opts),
+        unquote(label),
+        unquote(thing),
+        Untangle.log_enabled?(:error) && Untangle.get_current_stacktrace()
+      )
+    end
+  end
 
-        opts = unquote(opts)
-        limit = Untangle.log_truncate_limit()
+  @doc false
+  # `current_stacktrace` is `false` when the error level is disabled
+  def __error__(opts, label, thing, current_stacktrace) do
+    if current_stacktrace do
+      limit = log_truncate_limit()
 
-        {formatted, result} =
-          Untangle.__prepare_dbg__(
-            unquote(label),
-            Untangle.__naked_error__(unquote(thing)),
-            Keyword.merge(
-              [
-                # location:
-                #     if opts[:print_location] != false do
-                #       unquote(location)
-                #       # Untangle.format_stacktrace_label(stacktrace, opts[:trace_skip] || 0)
-                #     end,
-                stacktrace:
-                  if opts[:print_location] != false do
-                    Untangle.format_stacktrace_sliced(
-                      opts[:stacktrace] || Untangle.get_current_stacktrace(),
-                      opts[:trace_skip] || 0,
-                      opts[:trace_limit] || 8
-                    )
-                  end,
-                pretty: true,
-                limit: limit,
-                printable_limit: limit
-              ],
-              opts
-            )
+      {formatted, result} =
+        __prepare_dbg__(
+          label,
+          __naked_error__(thing),
+          Keyword.merge(
+            [
+              # location:
+              #     if opts[:print_location] != false do
+              #       unquote(location)
+              #       # Untangle.format_stacktrace_label(stacktrace, opts[:trace_skip] || 0)
+              #     end,
+              stacktrace:
+                if opts[:print_location] != false do
+                  format_stacktrace_sliced(
+                    opts[:stacktrace] || current_stacktrace,
+                    opts[:trace_skip] || 0,
+                    opts[:trace_limit] || 8
+                  )
+                end,
+              pretty: true,
+              limit: limit,
+              printable_limit: limit
+            ],
+            opts
           )
+        )
 
-        Untangle.log_or_flood(:error, formatted)
-        Untangle.__return_error__(unquote(label), result)
-      else
-        Untangle.__return_error__(unquote(label), unquote(thing))
-      end
+      log_or_flood(:error, formatted)
+      __return_error__(label, result)
+    else
+      __return_error__(label, thing)
     end
   end
 
@@ -288,48 +307,71 @@ defmodule Untangle do
   the data (list length, map keys).
   """
   defmacro smart(thing, label \\ "", options) do
+    # only the caller's location needs the macro, the type checks live in a function so the caller's compiler doesn't warn about branches it can rule out
     pre = format_label(__CALLER__)
-    opts = Macro.var(:opts, __MODULE__)
-    thang = Macro.var(:thing, __MODULE__)
-    # stacktrace = Macro.Env.stacktrace(__CALLER__) 
+    # stacktrace = Macro.Env.stacktrace(__CALLER__)
+    metadata = __CALLER__ |> caller_log_metadata() |> Macro.escape()
 
     quote do
-      require Logger
-      unquote(opts) = unquote(options)
-      unquote(thang) = unquote(thing)
+      Untangle.__smart__(
+        unquote(options),
+        unquote(thing),
+        unquote(label),
+        unquote(pre),
+        unquote(metadata)
+      )
+    end
+  end
 
-      cond do
-        !unquote(opts)[:debug] ->
-          nil
-
-        unquote(opts)[:verbose] ->
-          limit = Untangle.log_truncate_limit()
-
-          Logger.debug(
-            "#{unquote(pre)} #{unquote(label)}: #{inspect(unquote(thang), pretty: true, limit: limit, printable_limit: limit)}"
-          )
-
-        is_list(unquote(thang)) ->
-          Logger.debug(
-            "#{unquote(pre)} #{unquote(label)} (length): #{Enum.count(unquote(thang))}"
-          )
-
-        is_struct(unquote(thang)) ->
-          Logger.debug("#{unquote(pre)} #{unquote(label)}: %#{unquote(thang).__struct__}{}")
-
-        is_map(unquote(thang)) and not is_struct(unquote(thang)) ->
-          Logger.debug(
-            "#{unquote(pre)} #{unquote(label)} (keys): #{inspect(Map.keys(unquote(thang)))}"
-          )
-
-        true ->
-          Logger.debug(
-            "#{unquote(pre)} #{unquote(label)} (inspect elided, pass `:verbose` to see)"
-          )
+  # the keys `Logger` sets for a call made in the caller, so a log made inside `__smart__` still reports the caller
+  defp caller_log_metadata(%{module: module, function: {fun, arity}, line: line, file: file}) do
+    application =
+      case Application.get_env(:logger, :compile_time_application) do
+        nil -> []
+        app -> [application: app]
       end
 
-      unquote(thang)
+    file =
+      if application == [],
+        do: String.to_charlist(file),
+        else: file |> Path.relative_to_cwd() |> String.to_charlist()
+
+    [mfa: {module, fun, arity}, file: file, line: line] ++ application
+  end
+
+  defp caller_log_metadata(_caller), do: []
+
+  @doc false
+  def __smart__(opts, thing, label, pre, metadata) do
+    require Logger
+
+    cond do
+      !opts[:debug] ->
+        nil
+
+      opts[:verbose] ->
+        limit = log_truncate_limit()
+
+        Logger.debug(
+          "#{pre} #{label}: #{inspect(thing, pretty: true, limit: limit, printable_limit: limit)}",
+          metadata
+        )
+
+      is_list(thing) ->
+        Logger.debug("#{pre} #{label} (length): #{Enum.count(thing)}", metadata)
+
+      is_struct(thing) ->
+        Logger.debug("#{pre} #{label}: %#{thing.__struct__}{}", metadata)
+
+      # structs are matched by the clause above, so this only sees plain maps
+      is_map(thing) ->
+        Logger.debug("#{pre} #{label} (keys): #{inspect(Map.keys(thing))}", metadata)
+
+      true ->
+        Logger.debug("#{pre} #{label} (inspect elided, pass `:verbose` to see)", metadata)
     end
+
+    thing
   end
 
   @doc "Like `debug`, but will do nothing unless the `:debug` option is truthy"
