@@ -18,7 +18,8 @@ defmodule Untangle.Time do
     time_process: 1,
     time_tree: 1
 
-  require Logger
+  # nothing here calls Logger
+  # require Logger
 
   # Check at compile time if ProcessTree is available
   @disable? !Untangle.log_enabled?(:debug)
